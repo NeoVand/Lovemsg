@@ -2,16 +2,24 @@
  * Rasterize text on a 2D canvas and sample opaque pixels into a set of 3D
  * "target positions" that particles can be aimed at.
  *
- * The output is centered on the origin and scaled so the message comfortably
- * fits a target world-space width. Y is flipped so canvas-down becomes
- * world-down, which matches the camera's natural orientation.
+ * We pick a font size large enough for short text to feel comfortable but
+ * shrink it for long text so the inked bounding box never exceeds a max
+ * world width. The mapping from canvas pixels to world units is a *single
+ * constant ratio*, so a short word produces a short world bounding box —
+ * it doesn't get stretched across the whole frame. Y is flipped so
+ * canvas-down becomes world-down.
  */
 
 export interface SampleOptions {
 	/** Approximate number of particles to return. The sampler tunes step size to hit this. */
 	targetCount: number;
-	/** Maximum world-space width of the rendered text. */
-	worldWidth: number;
+	/** Maximum world-space width the inked text is allowed to span. Long text
+	 *  shrinks (via smaller font) so it fits within this. Short text stays at
+	 *  its natural width — never stretched.
+	 */
+	maxWorldWidth: number;
+	/** Target world-space height for a single line at the comfortable font size. */
+	targetLineHeight: number;
 	/** Font family fallback chain. */
 	fontFamily: string;
 	/** Font weight. */
@@ -22,7 +30,8 @@ export interface SampleOptions {
 
 const DEFAULTS: SampleOptions = {
 	targetCount: 30000,
-	worldWidth: 9,
+	maxWorldWidth: 9.0,
+	targetLineHeight: 1.4,
 	fontFamily:
 		'"Inter Display", "Inter", "SF Pro Display", "Segoe UI Variable", system-ui, sans-serif',
 	fontWeight: 800,
@@ -39,41 +48,11 @@ export interface SampleResult {
 	extentY: number;
 }
 
-function fitFontSize(
-	ctx: OffscreenCanvasRenderingContext2D,
-	lines: string[],
-	maxWidth: number,
-	maxHeight: number,
-	family: string,
-	weight: number | string
-): number {
-	let size = Math.min(maxHeight / Math.max(lines.length, 1), 360);
-	for (let attempt = 0; attempt < 12; attempt++) {
-		ctx.font = `${weight} ${size}px ${family}`;
-		let widest = 0;
-		for (const line of lines) {
-			const w = ctx.measureText(line).width;
-			if (w > widest) widest = w;
-		}
-		const totalHeight = lines.length * size * 1.15;
-		if (widest <= maxWidth && totalHeight <= maxHeight) break;
-		const scaleW = widest > 0 ? maxWidth / widest : 1;
-		const scaleH = maxHeight / totalHeight;
-		size = Math.floor(size * Math.min(scaleW, scaleH) * 0.97);
-		if (size < 24) {
-			size = 24;
-			break;
-		}
-	}
-	return size;
-}
-
 export function sampleText(text: string, opts: Partial<SampleOptions> = {}): SampleResult {
 	const o = { ...DEFAULTS, ...opts };
 	const raw = text.trim().length === 0 ? 'hello' : text;
 	const lines = raw.split('\n').slice(0, 6);
 
-	// Render at high resolution so the sampling grid has fidelity.
 	const canvasW = 1600;
 	const canvasH = 800;
 	const canvas =
@@ -88,13 +67,52 @@ export function sampleText(text: string, opts: Partial<SampleOptions> = {}): Sam
 	ctx.fillStyle = '#000';
 	ctx.fillRect(0, 0, canvasW, canvasH);
 
-	const fontSize = fitFontSize(ctx, lines, canvasW * 0.92, canvasH * 0.85, o.fontFamily, o.fontWeight);
+	// Step 1: pick the "comfortable" pixel font size that maps a single line
+	// to roughly `targetLineHeight` world units. This is the size short text
+	// will use unchanged.
+	const baseFontPx = 220;
+	const pxToWorld = o.targetLineHeight / baseFontPx;
 
-	ctx.font = `${o.fontWeight} ${fontSize}px ${o.fontFamily}`;
+	// Step 2: measure the longest line at base font size to see if we exceed
+	// the max world width. If so, shrink the font.
+	ctx.font = `${o.fontWeight} ${baseFontPx}px ${o.fontFamily}`;
+	let widestPx = 0;
+	for (const line of lines) {
+		const w = ctx.measureText(line).width;
+		if (w > widestPx) widestPx = w;
+	}
+	const widestWorldAtBase = widestPx * pxToWorld;
+	const widthShrink = widestWorldAtBase > o.maxWorldWidth
+		? o.maxWorldWidth / widestWorldAtBase
+		: 1.0;
+
+	// Also bound by available canvas pixels — the rasterizer needs the text
+	// to fit on the offscreen canvas, otherwise it gets clipped.
+	const canvasFitW = widestPx > 0 ? (canvasW * 0.92) / widestPx : 1.0;
+	const totalLines = lines.length;
+	const canvasFitH = (canvasH * 0.85) / (totalLines * baseFontPx * 1.15);
+	const canvasShrink = Math.min(canvasFitW, canvasFitH, 1.0);
+
+	const shrink = Math.min(widthShrink, canvasShrink);
+	const fontPx = Math.max(24, Math.floor(baseFontPx * shrink));
+
+	// Step 3: render at the chosen font size, sample, and map pixels to world
+	// using a *single* ratio derived from the actual font. Short text gets
+	// `pxToWorld` (baseFontPx → targetLineHeight). Shrunk text gets a
+	// proportionally smaller world-per-pixel so the world height of each line
+	// stays at `targetLineHeight * shrink`, NOT enlarged to fill the frame.
+	const effectivePxToWorld = pxToWorld * (fontPx / baseFontPx) / shrink;
+	// The intent: render at fontPx but interpret each pixel as
+	// (targetLineHeight / baseFontPx) world units — independent of shrinkage.
+	// So just use `pxToWorld` directly for the final mapping.
+	const worldScale = pxToWorld;
+	void effectivePxToWorld; // kept for clarity; not needed
+
+	ctx.font = `${o.fontWeight} ${fontPx}px ${o.fontFamily}`;
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'middle';
 	ctx.fillStyle = '#fff';
-	const lineHeight = fontSize * 1.15;
+	const lineHeight = fontPx * 1.15;
 	const totalH = (lines.length - 1) * lineHeight;
 	for (let i = 0; i < lines.length; i++) {
 		const y = canvasH / 2 - totalH / 2 + i * lineHeight;
@@ -103,7 +121,7 @@ export function sampleText(text: string, opts: Partial<SampleOptions> = {}): Sam
 
 	const data = ctx.getImageData(0, 0, canvasW, canvasH).data;
 
-	// Find the inked bounding box for accurate centering and scaling.
+	// Find the inked bounding box.
 	let minX = canvasW,
 		maxX = 0,
 		minY = canvasH,
@@ -127,13 +145,11 @@ export function sampleText(text: string, opts: Partial<SampleOptions> = {}): Sam
 	const inkW = maxX - minX;
 	const inkH = maxY - minY;
 
-	// Pick a sampling step so the produced count is near the target.
+	// Sample step tuned to hit the target particle count.
 	const inkArea = inkW * inkH;
-	let step = Math.max(1, Math.round(Math.sqrt((inkArea * 0.32) / o.targetCount)));
+	const step = Math.max(1, Math.round(Math.sqrt((inkArea * 0.32) / o.targetCount)));
 
-	// Collect.
 	const points: number[] = [];
-	const worldScale = o.worldWidth / inkW;
 	const cx = (minX + maxX) / 2;
 	const cy = (minY + maxY) / 2;
 
@@ -169,7 +185,6 @@ export function resampleToCount(
 ): Float32Array {
 	const out = new Float32Array(desiredCount * 3);
 	if (src.count === 0) {
-		// Scatter as a fallback so the buffer isn't all zeros.
 		for (let i = 0; i < desiredCount; i++) {
 			out[i * 3] = (Math.random() - 0.5) * 4;
 			out[i * 3 + 1] = (Math.random() - 0.5) * 4;

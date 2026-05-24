@@ -1,17 +1,26 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { MessageScene, type MessageSceneState } from './scene/MessageScene';
-	import type { EffectId, Palette } from './payload';
+	import type { Ambient, EffectId, Palette, Speed } from './payload';
 
 	interface Props {
 		text: string;
 		effect: EffectId;
 		palette: Palette;
+		speed: Speed;
+		ambient: Ambient;
 		class?: string;
 	}
 
 	// `effect` is renamed locally to avoid clashing with the `$effect` rune.
-	let { text, effect: effectProp, palette, class: className = '' }: Props = $props();
+	let {
+		text,
+		effect: effectProp,
+		palette,
+		speed,
+		ambient,
+		class: className = ''
+	}: Props = $props();
 
 	let canvasEl: HTMLCanvasElement | undefined = $state();
 	// `scene` is reactive state so `$effect`s downstream re-fire when it
@@ -21,11 +30,21 @@
 
 	onMount(() => {
 		if (!canvasEl) return;
-		const initial: MessageSceneState = { text, effect: effectProp, palette };
+		const initial: MessageSceneState = {
+			text,
+			effect: effectProp,
+			palette,
+			speed,
+			ambient
+		};
 		const s = new MessageScene(canvasEl, initial);
 		s.init().then(
 			() => {
 				scene = s;
+				// dev-only debug hook so we can inspect uniforms from the console
+				if (typeof window !== 'undefined' && import.meta.env?.DEV) {
+					(window as unknown as { __scene?: unknown }).__scene = s;
+				}
 			},
 			(err) => {
 				console.error('lovemsg: scene init failed', err);
@@ -51,6 +70,14 @@
 	$effect(() => {
 		if (!scene) return;
 		scene.setPalette(palette);
+	});
+	$effect(() => {
+		if (!scene) return;
+		scene.setSpeed(speed);
+	});
+	$effect(() => {
+		if (!scene) return;
+		scene.setAmbient(ambient);
 	});
 
 	export function replay() {

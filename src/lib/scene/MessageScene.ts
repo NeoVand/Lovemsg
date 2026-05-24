@@ -1,16 +1,18 @@
 /**
  * MessageScene — owns the WebGPU renderer, the instanced particle sprite,
- * the post-processing chain, and the animation loop. Exposes a tiny
- * imperative API the UI calls when text / effect / palette changes.
+ * the ambient environment layer, the post-processing chain, and the
+ * animation loop. Exposes a tiny imperative API the UI calls when
+ * text / effect / palette / speed / ambient changes.
  *
  * Falls back to WebGL through `WebGPURenderer({ forceWebGL: true })` when
  * the browser doesn't expose `navigator.gpu`. The TSL graph compiles to
  * either WGSL or GLSL transparently, so the effects look identical.
  *
- * We render N particles as a single instanced `Sprite` (with custom
- * `count`). Each instance carries its own `target` and `seed` via
- * `InstancedBufferAttribute`s; the effect's TSL graph drives world-space
- * positions and per-fragment color from there.
+ * Pipeline:
+ *   sprite (text) + sprite (ambient) → scene pass
+ *     → AfterImageNode (motion-blur trails)
+ *     → BloomNode (glow)
+ *     → screen
  */
 
 import {
@@ -23,21 +25,24 @@ import {
 	Sprite,
 	WebGPURenderer
 } from 'three/webgpu';
-import { instancedDynamicBufferAttribute, pass } from 'three/tsl';
+import { instancedDynamicBufferAttribute, nodeObject, pass } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { afterImage } from 'three/addons/tsl/display/AfterImageNode.js';
 import { buildEffect, type EffectMaterial } from './effects';
-import type { EffectId, Palette } from '../payload';
+import { buildAmbient, type AmbientLayer } from './ambient';
+import type { Ambient, EffectId, Palette, Speed } from '../payload';
 import { PALETTES } from '../palettes';
+import { SPEED_DURATIONS, SPEED_LATENCY } from '../payload';
 import { resampleToCount, sampleText } from '../text-sampler';
 
 const PARTICLE_COUNT = 24000;
-/** Seconds for the entry animation. */
-const ENTRY_DURATION = 2.6;
 
 export interface MessageSceneState {
 	text: string;
 	effect: EffectId;
 	palette: Palette;
+	speed: Speed;
+	ambient: Ambient;
 }
 
 export class MessageScene {
@@ -48,6 +53,7 @@ export class MessageScene {
 	private sprite: Sprite | null = null;
 	private effectMat: EffectMaterial | null = null;
 	private postPipe: RenderPipeline | null = null;
+	private ambient: AmbientLayer | null = null;
 
 	private targetAttr!: InstancedBufferAttribute;
 	private seedAttr!: InstancedBufferAttribute;
@@ -60,6 +66,7 @@ export class MessageScene {
 	private resizeObserver: ResizeObserver | null = null;
 	private clockStart = 0;
 	private disposed = false;
+	private cameraOrigin = { x: 0, y: 0, z: 10 };
 
 	constructor(canvas: HTMLCanvasElement, initial: MessageSceneState) {
 		this.canvas = canvas;
@@ -86,16 +93,19 @@ export class MessageScene {
 
 		this.scene = new Scene();
 
-		// Per-instance attributes.
+		// Per-instance attributes for the main text sprite.
 		this.targetAttr = new InstancedBufferAttribute(new Float32Array(PARTICLE_COUNT * 3), 3);
 		this.targetAttr.setUsage(DynamicDrawUsage);
 		this.seedAttr = new InstancedBufferAttribute(new Float32Array(PARTICLE_COUNT), 1);
+		// TSL's `hash(x)` calls `x.toUint()` first, which truncates any float in
+		// [0, 1) to 0. So we must pass *large* float seeds — otherwise all
+		// particles get the same hash and the system collapses. Spread the seeds
+		// across ~1M with jitter so every particle hashes to a distinct uint32.
 		for (let i = 0; i < PARTICLE_COUNT; i++) {
-			this.seedAttr.array[i] = Math.random();
+			this.seedAttr.array[i] = i * 41.0 + Math.random() * 7919.0;
 		}
 		this.seedAttr.needsUpdate = true;
 
-		// TSL nodes that read each instance's data.
 		this.targetNode = instancedDynamicBufferAttribute(this.targetAttr, 'vec3');
 		this.seedNode = instancedDynamicBufferAttribute(this.seedAttr, 'float');
 
@@ -103,22 +113,32 @@ export class MessageScene {
 		this.applyText();
 
 		this.sprite = new Sprite(this.effectMat!.material);
-		// Setting `count` is what triggers Three.js to render this Sprite as
-		// `count` instanced quads instead of just one.
 		this.sprite.count = PARTICLE_COUNT;
 		this.sprite.frustumCulled = false;
 		this.scene.add(this.sprite);
 
-		// Post-processing: bloom for that magical glow.
+		this.installAmbient();
+
+		// Post-processing: trails → bloom → screen. Trails use AfterImageNode
+		// with a moderate damp so steady state isn't smeared but in-flight
+		// motion gets soft streaks.
 		try {
 			this.postPipe = new RenderPipeline(this.renderer);
 			const scenePass = pass(this.scene, this.camera);
 			const sceneColor = scenePass.getTextureNode('output');
-			// strength, radius, threshold — keep bloom subtle so palette colors don't blow out.
-			const bloomPass = bloom(sceneColor, 0.45, 0.7, 0.55);
-			this.postPipe.outputNode = sceneColor.add(bloomPass);
+			// Damp 0.55 — trail completely clears in ~6 frames (~100ms at 60fps).
+			// Strong-enough damping was needed because the previous frame's
+			// settled text was otherwise "ghosting" through a restartEntry and
+			// making the new entry look pre-formed.
+			// `nodeObject` exposes the fluent API; TSL's overloaded types
+			// don't survive the AfterImageNode→ShaderNodeObject coercion, so
+			// cast to `any` for the chain that follows.
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const trailed = nodeObject(afterImage(sceneColor, 0.55)) as any;
+			const glow = bloom(trailed, 0.45, 0.7, 0.55);
+			this.postPipe.outputNode = trailed.add(glow);
 		} catch (err) {
-			console.warn('lovemsg: bloom unavailable, rendering without it', err);
+			console.warn('lovemsg: post FX unavailable, falling back to plain render', err);
 			this.postPipe = null;
 		}
 
@@ -130,6 +150,17 @@ export class MessageScene {
 		this.tick();
 	}
 
+	private installAmbient() {
+		// Detach previous, install new based on current ambient/palette.
+		if (this.ambient) {
+			if (this.ambient.sprite) this.scene.remove(this.ambient.sprite);
+			this.ambient.dispose();
+		}
+		const layer = buildAmbient(this.state.ambient, PALETTES[this.state.palette]);
+		if (layer.sprite) this.scene.add(layer.sprite);
+		this.ambient = layer;
+	}
+
 	private applyEffect() {
 		const prev = this.effectMat;
 		this.effectMat = buildEffect(
@@ -138,23 +169,16 @@ export class MessageScene {
 			this.targetNode,
 			this.seedNode
 		);
+		// Push the speed-derived latency into the new material right away.
+		this.effectMat.uniforms.latency.value = SPEED_LATENCY[this.state.speed];
 		if (this.sprite) this.sprite.material = this.effectMat.material;
 		if (prev) prev.material.dispose();
-	}
-
-	private applyPaletteOnly() {
-		if (!this.effectMat) return;
-		const p = PALETTES[this.state.palette];
-		this.effectMat.uniforms.palette0.value = p.stops[0];
-		this.effectMat.uniforms.palette1.value = p.stops[1];
-		this.effectMat.uniforms.palette2.value = p.stops[2];
-		this.effectMat.uniforms.palette3.value = p.stops[3];
 	}
 
 	private applyText() {
 		const sample = sampleText(this.state.text, {
 			targetCount: PARTICLE_COUNT,
-			worldWidth: 9.0
+			maxWorldWidth: 9.0
 		});
 		const buf = resampleToCount(sample, PARTICLE_COUNT, 0.015);
 		(this.targetAttr.array as Float32Array).set(buf);
@@ -163,9 +187,12 @@ export class MessageScene {
 		// Frame the camera so the message fits.
 		const fov = (this.camera.fov * Math.PI) / 180;
 		const vFit = Math.max(sample.extentY * 2 + 1.0, 3.0) / 2 / Math.tan(fov / 2);
-		const hFit = Math.max(sample.extentX * 2 + 1.5, 4.0) / 2 / Math.tan(fov / 2) / this.camera.aspect;
+		const hFit =
+			Math.max(sample.extentX * 2 + 1.5, 4.0) / 2 / Math.tan(fov / 2) / this.camera.aspect;
 		const desired = Math.max(vFit, hFit, 8);
-		this.camera.position.z = Math.min(Math.max(desired, 7), 22);
+		const z = Math.min(Math.max(desired, 7), 22);
+		this.camera.position.z = z;
+		this.cameraOrigin = { x: 0, y: 0, z };
 	}
 
 	setText(text: string) {
@@ -185,13 +212,23 @@ export class MessageScene {
 	setPalette(palette: Palette) {
 		if (palette === this.state.palette) return;
 		this.state.palette = palette;
-		// Try the cheap path first (uniform-only update); rebuild the material
-		// if something about the uniform pipeline drops the change.
-		this.applyPaletteOnly();
-		// Rebuild guarantees the palette propagates even if uniform updates
-		// don't take effect (e.g., color-uniform handling quirks). It's cheap
-		// enough — the geometry and instance attributes stay put.
+		// Rebuild guarantees the palette propagates even if uniform color
+		// updates don't take effect (was a real bug pre-refactor).
 		this.applyEffect();
+		this.ambient?.setPalette(PALETTES[palette]);
+	}
+
+	setSpeed(speed: Speed) {
+		if (speed === this.state.speed) return;
+		this.state.speed = speed;
+		if (this.effectMat) this.effectMat.uniforms.latency.value = SPEED_LATENCY[speed];
+		this.restartEntry();
+	}
+
+	setAmbient(ambient: Ambient) {
+		if (ambient === this.state.ambient) return;
+		this.state.ambient = ambient;
+		this.installAmbient();
 	}
 
 	restartEntry() {
@@ -212,9 +249,24 @@ export class MessageScene {
 	private tick = () => {
 		if (this.disposed) return;
 		const now = performance.now();
-		const tEntry = Math.min((now - this.entryStart) / 1000 / ENTRY_DURATION, 1);
-		const eased = tEntry * tEntry * (3 - 2 * tEntry);
-		if (this.effectMat) this.effectMat.uniforms.progress.value = eased;
+		const elapsedTotal = (now - this.clockStart) / 1000;
+		const duration = SPEED_DURATIONS[this.state.speed];
+		const tEntry = Math.min((now - this.entryStart) / 1000 / duration, 1);
+		if (this.effectMat) this.effectMat.uniforms.progress.value = tEntry;
+
+		// Slow camera drift — a small lissajous orbit around the framing
+		// distance. Gives a sense of being in a 3D space without distracting
+		// from the message. Period ~22s.
+		const driftA = elapsedTotal * 0.28;
+		const driftB = elapsedTotal * 0.19;
+		const dx = Math.sin(driftA) * 0.35;
+		const dy = Math.sin(driftB + 1.1) * 0.18;
+		this.camera.position.set(
+			this.cameraOrigin.x + dx,
+			this.cameraOrigin.y + dy,
+			this.cameraOrigin.z
+		);
+		this.camera.lookAt(0, 0, 0);
 
 		if (this.postPipe) this.postPipe.render();
 		else this.renderer.render(this.scene, this.camera);
@@ -229,6 +281,8 @@ export class MessageScene {
 		this.resizeObserver = null;
 		if (this.sprite) this.scene.remove(this.sprite);
 		this.effectMat?.material.dispose();
+		if (this.ambient?.sprite) this.scene.remove(this.ambient.sprite);
+		this.ambient?.dispose();
 		this.postPipe = null;
 		this.renderer?.dispose();
 	}

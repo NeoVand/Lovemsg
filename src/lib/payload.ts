@@ -21,6 +21,11 @@ export type EffectId =
 	| 'aurora'
 	| 'phoenix';
 
+/** Entry speed: 0 = patient (~6s), 1 = balanced (~4s), 2 = snappy (~2.5s). */
+export type Speed = 0 | 1 | 2;
+/** Ambient density: 0 = void, 1 = subtle, 2 = atmospheric. */
+export type Ambient = 0 | 1 | 2;
+
 export interface Payload {
 	/** Message text. Newlines allowed. */
 	t: string;
@@ -30,7 +35,35 @@ export interface Payload {
 	p: Palette;
 	/** Optional sender name. */
 	f?: string;
+	/** Entry-animation speed. Defaults to 1 (balanced). */
+	s?: Speed;
+	/** Ambient environment level. Defaults to 1 (subtle). */
+	a?: Ambient;
 }
+
+export const SPEED_LABELS: Record<Speed, string> = {
+	0: 'Patient',
+	1: 'Balanced',
+	2: 'Snappy'
+};
+/** Entry duration in seconds, indexed by speed. */
+export const SPEED_DURATIONS: Record<Speed, number> = {
+	0: 6.0,
+	1: 4.0,
+	2: 2.5
+};
+/** Latency factor: how much per-particle stagger to apply. Higher = more spread. */
+export const SPEED_LATENCY: Record<Speed, number> = {
+	0: 0.7,
+	1: 0.55,
+	2: 0.35
+};
+
+export const AMBIENT_LABELS: Record<Ambient, string> = {
+	0: 'None',
+	1: 'Subtle',
+	2: 'Atmospheric'
+};
 
 const HASH_PREFIX = '#m=';
 
@@ -73,6 +106,9 @@ export async function decodePayload(encoded: string): Promise<Payload> {
 	if (typeof obj.t !== 'string' || typeof obj.e !== 'string' || typeof obj.p !== 'string') {
 		throw new Error('Invalid payload');
 	}
+	// Coerce/default optional knobs so older links keep working.
+	if (obj.s !== 0 && obj.s !== 1 && obj.s !== 2) obj.s = 1;
+	if (obj.a !== 0 && obj.a !== 1 && obj.a !== 2) obj.a = 1;
 	return obj;
 }
 

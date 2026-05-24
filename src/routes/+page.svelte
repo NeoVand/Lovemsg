@@ -3,32 +3,44 @@
 	import Composer from '$lib/Composer.svelte';
 	import Viewer from '$lib/Viewer.svelte';
 	import MessageCanvas from '$lib/MessageCanvas.svelte';
-	import { readPayloadFromHash, type EffectId, type Palette, type Payload } from '$lib/payload';
+	import {
+		readPayloadFromHash,
+		type Ambient,
+		type EffectId,
+		type Palette,
+		type Payload,
+		type Speed
+	} from '$lib/payload';
 	import { PALETTES } from '$lib/palettes';
 
 	type Mode = 'compose' | 'view';
 
-	const DEFAULTS: Payload = {
+	const DEFAULTS: Required<Pick<Payload, 't' | 'e' | 'p' | 's' | 'a'>> = {
 		t: 'I made this for you',
 		e: 'nebula',
-		p: 'aurora'
+		p: 'aurora',
+		s: 1,
+		a: 1
 	};
 
 	let mode: Mode = $state('compose');
 	let text = $state(DEFAULTS.t);
 	let effect: EffectId = $state(DEFAULTS.e);
 	let palette: Palette = $state(DEFAULTS.p);
+	let speed: Speed = $state(DEFAULTS.s);
+	let ambient: Ambient = $state(DEFAULTS.a);
 	let from = $state('');
 	let canvas: MessageCanvas | undefined = $state();
 	let bootDone = $state(false);
 
 	onMount(() => {
-		// Initial hydrate from URL hash (async, but lifecycle hook stays sync).
 		readPayloadFromHash().then((payload) => {
 			if (payload) {
 				text = payload.t;
 				effect = payload.e;
 				palette = payload.p;
+				if (payload.s !== undefined) speed = payload.s;
+				if (payload.a !== undefined) ambient = payload.a;
 				from = payload.f ?? '';
 				mode = 'view';
 			} else {
@@ -37,14 +49,14 @@
 			bootDone = true;
 		});
 
-		// React to subsequent hash changes (e.g., when a viewer clicks
-		// "Make your own" we clear the hash and switch back to compose).
 		const onHash = () => {
 			readPayloadFromHash().then((p) => {
 				if (p) {
 					text = p.t;
 					effect = p.e;
 					palette = p.p;
+					if (p.s !== undefined) speed = p.s;
+					if (p.a !== undefined) ambient = p.a;
 					from = p.f ?? '';
 					mode = 'view';
 					canvas?.replay();
@@ -57,15 +69,16 @@
 		return () => window.removeEventListener('hashchange', onHash);
 	});
 
-	function handleChange(patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f'>>) {
+	function handleChange(patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f' | 's' | 'a'>>) {
 		if (patch.t !== undefined) text = patch.t;
 		if (patch.e !== undefined) effect = patch.e;
 		if (patch.p !== undefined) palette = patch.p;
 		if (patch.f !== undefined) from = patch.f;
+		if (patch.s !== undefined) speed = patch.s;
+		if (patch.a !== undefined) ambient = patch.a;
 	}
 
 	function switchToCompose() {
-		// Clear the hash so refresh / back behaves as expected.
 		history.pushState({}, '', window.location.pathname + window.location.search);
 		mode = 'compose';
 	}
@@ -88,7 +101,7 @@
 </svelte:head>
 
 <div class="app" style:--bg={bg}>
-	<MessageCanvas bind:this={canvas} {text} {effect} {palette} />
+	<MessageCanvas bind:this={canvas} {text} {effect} {palette} {speed} {ambient} />
 
 	<div class="chrome" class:hidden={!bootDone}>
 		{#if mode === 'view'}
@@ -105,6 +118,8 @@
 						{effect}
 						{palette}
 						{from}
+						{speed}
+						{ambient}
 						onChange={handleChange}
 						onReplay={replay}
 					/>
@@ -122,7 +137,6 @@
 		transition: background 0.8s ease;
 		overflow: hidden;
 	}
-	/* Subtle vignette + film-grain feel via overlay. */
 	.app::after {
 		content: '';
 		position: absolute;

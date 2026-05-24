@@ -1,5 +1,14 @@
 <script lang="ts">
-	import { buildShareUrl, type EffectId, type Palette, type Payload } from './payload';
+	import {
+		AMBIENT_LABELS,
+		buildShareUrl,
+		SPEED_LABELS,
+		type Ambient,
+		type EffectId,
+		type Palette,
+		type Payload,
+		type Speed
+	} from './payload';
 	import { PALETTE_ORDER, PALETTES } from './palettes';
 	import { EFFECT_LABELS, EFFECT_ORDER } from './scene/effects';
 
@@ -8,16 +17,22 @@
 		effect: EffectId;
 		palette: Palette;
 		from: string;
-		onChange: (patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f'>>) => void;
+		speed: Speed;
+		ambient: Ambient;
+		onChange: (patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f' | 's' | 'a'>>) => void;
 		onReplay: () => void;
 	}
 
-	let { text, effect, palette, from, onChange, onReplay }: Props = $props();
+	let { text, effect, palette, from, speed, ambient, onChange, onReplay }: Props = $props();
 
 	let shareStatus: 'idle' | 'copied' | 'error' = $state('idle');
 	let busy = $state(false);
+	let advancedOpen = $state(false);
 
 	const TEXT_LIMIT = 280;
+
+	const SPEED_VALUES: Speed[] = [0, 1, 2];
+	const AMBIENT_VALUES: Ambient[] = [0, 1, 2];
 
 	async function share() {
 		busy = true;
@@ -26,9 +41,10 @@
 				t: text,
 				e: effect,
 				p: palette,
+				s: speed,
+				a: ambient,
 				...(from ? { f: from } : {})
 			});
-			// Reflect locally first so reload / back-button works.
 			history.replaceState({}, '', url);
 			await navigator.clipboard.writeText(url);
 			shareStatus = 'copied';
@@ -101,6 +117,57 @@
 		{/each}
 	</div>
 
+	<div class="adv-toggle">
+		<button
+			type="button"
+			class="adv-toggle-btn"
+			onclick={() => (advancedOpen = !advancedOpen)}
+			aria-expanded={advancedOpen}
+		>
+			<span class="caret" class:open={advancedOpen}>›</span> Pace & ambience
+		</button>
+	</div>
+
+	{#if advancedOpen}
+		<div class="row adv-row">
+			<span class="adv-label">Pace</span>
+			<div class="seg" role="radiogroup" aria-label="Entry pace">
+				{#each SPEED_VALUES as id (id)}
+					<button
+						type="button"
+						class="seg-item"
+						class:active={speed === id}
+						onclick={() => {
+							onChange({ s: id });
+							onReplay();
+						}}
+						role="radio"
+						aria-checked={speed === id}
+					>
+						{SPEED_LABELS[id]}
+					</button>
+				{/each}
+			</div>
+		</div>
+		<div class="row adv-row">
+			<span class="adv-label">Ambience</span>
+			<div class="seg" role="radiogroup" aria-label="Ambient layer">
+				{#each AMBIENT_VALUES as id (id)}
+					<button
+						type="button"
+						class="seg-item"
+						class:active={ambient === id}
+						onclick={() => onChange({ a: id })}
+						role="radio"
+						aria-checked={ambient === id}
+					>
+						{AMBIENT_LABELS[id]}
+					</button>
+				{/each}
+			</div>
+		</div>
+	{/if}
+
 	<div class="row foot-row">
 		<input
 			class="from-input"
@@ -128,7 +195,7 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		gap: 0.65rem;
+		gap: 0.55rem;
 		padding: 1rem 1.1rem 1.05rem;
 		border-radius: 1.1rem;
 		background: rgba(14, 16, 28, 0.55);
@@ -230,6 +297,72 @@
 	.palette.active {
 		border-color: rgba(255, 255, 255, 0.55);
 		background: rgba(255, 255, 255, 0.1);
+		color: #fff;
+	}
+	.adv-toggle {
+		display: flex;
+		justify-content: flex-start;
+		margin-top: -0.15rem;
+	}
+	.adv-toggle-btn {
+		background: transparent;
+		border: 0;
+		color: rgba(245, 245, 255, 0.55);
+		font: 600 11px/1 system-ui, -apple-system, sans-serif;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		cursor: pointer;
+		padding: 0.25rem 0.25rem 0.25rem 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.adv-toggle-btn:hover {
+		color: rgba(245, 245, 255, 0.85);
+	}
+	.caret {
+		display: inline-block;
+		transform: rotate(0deg);
+		transition: transform 0.18s ease;
+		font-size: 14px;
+		line-height: 0;
+	}
+	.caret.open {
+		transform: rotate(90deg);
+	}
+	.adv-row {
+		gap: 0.65rem;
+		padding-left: 0.05rem;
+	}
+	.adv-label {
+		font-size: 11px;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: rgba(245, 245, 255, 0.55);
+		min-width: 70px;
+	}
+	.seg {
+		display: inline-flex;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.03);
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		padding: 2px;
+	}
+	.seg-item {
+		padding: 0.3rem 0.7rem;
+		border-radius: 999px;
+		border: 0;
+		background: transparent;
+		color: rgba(245, 245, 255, 0.7);
+		font-size: 12px;
+		cursor: pointer;
+		transition: background 0.15s ease, color 0.15s ease;
+	}
+	.seg-item:hover {
+		color: #fff;
+	}
+	.seg-item.active {
+		background: rgba(255, 255, 255, 0.15);
 		color: #fff;
 	}
 	.foot-row {
