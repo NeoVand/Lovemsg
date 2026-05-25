@@ -141,10 +141,14 @@ function buildMaterial(
 	material.positionNode = out.position;
 	material.scaleNode = T.vec2(out.size, out.size);
 
-	// Soft-circle alpha mask using the sprite's quad UVs (0..1).
+	// Tighter radial alpha mask: a small hot core (full alpha) plus a quick
+	// fall-off. The previous half-edge smoothstep gave a foggy halo around
+	// each particle which made the settled text read as a glow blob rather
+	// than letterforms. With this falloff each particle is a small distinct
+	// dot.
 	const radial = Fn(() => {
 		const d = T.uv().sub(0.5).length();
-		return smoothstep(0.5, 0.0, d);
+		return smoothstep(0.42, 0.08, d);
 	})();
 	material.colorNode = T.vec4(out.color, radial.mul(out.alpha));
 
@@ -203,10 +207,11 @@ const nebula = (palette: PaletteSpec, aTarget: TslNode, aSeed: TslNode): EffectM
 		const col = gradient4(stops[0], stops[1], stops[2], stops[3], ct);
 
 		const twinkle = sin(t.mul(1.6).add(seed.mul(40.0))).mul(0.5).add(0.5);
-		// Bigger while in flight so motion reads; chaos isn't dim.
-		const sz = float(0.05).add(twinkle.mul(0.04)).mul(float(1.0).add(float(0.6).mul(float(1.0).sub(ei))));
+		// Smaller settled size for sharper letterforms; in-flight boost shrunk
+		// to keep the crispness consistent.
+		const sz = float(0.032).add(twinkle.mul(0.022)).mul(float(1.0).add(float(0.5).mul(float(1.0).sub(ei))));
 		// Alpha floor of 0.3 keeps unsettled particles clearly visible.
-		const alpha = float(0.16).add(twinkle.mul(0.1)).mul(pi.clamp(0.3, 1.0));
+		const alpha = float(0.2).add(twinkle.mul(0.12)).mul(pi.clamp(0.3, 1.0));
 		return { position: pos, color: col, size: sz, alpha };
 	});
 
@@ -254,8 +259,8 @@ const galaxy = (palette: PaletteSpec, aTarget: TslNode, aSeed: TslNode): EffectM
 		const col = gradient4(stops[0], stops[1], stops[2], stops[3], ct);
 
 		const twinkle = sin(t.mul(1.3).add(seed.mul(70.0))).mul(0.5).add(0.5);
-		const sz = float(0.05).add(twinkle.mul(0.04)).mul(float(1.0).add(float(0.4).mul(float(1.0).sub(ei))));
-		const alpha = float(0.18).add(twinkle.mul(0.08)).mul(pi.clamp(0.3, 1.0));
+		const sz = float(0.032).add(twinkle.mul(0.022)).mul(float(1.0).add(float(0.4).mul(float(1.0).sub(ei))));
+		const alpha = float(0.22).add(twinkle.mul(0.1)).mul(pi.clamp(0.3, 1.0));
 		return { position: pos, color: col, size: sz, alpha };
 	});
 
@@ -309,10 +314,10 @@ const fireworks = (palette: PaletteSpec, aTarget: TslNode, aSeed: TslNode): Effe
 		const col = gradient4(stops[0], stops[1], stops[2], stops[3], ct);
 
 		const flickerSize = sin(t.mul(6.0).add(seed.mul(100.0))).mul(0.5).add(0.5);
-		const sz = float(0.055)
-			.add(flickerSize.mul(0.04))
-			.mul(float(1.0).add(float(0.6).mul(float(1.0).sub(ei))));
-		const alpha = float(0.16).add(flickerSize.mul(0.12)).mul(pi.clamp(0.3, 1.0));
+		const sz = float(0.035)
+			.add(flickerSize.mul(0.022))
+			.mul(float(1.0).add(float(0.5).mul(float(1.0).sub(ei))));
+		const alpha = float(0.2).add(flickerSize.mul(0.13)).mul(pi.clamp(0.3, 1.0));
 		return { position: pos, color: col, size: sz, alpha };
 	});
 
@@ -353,8 +358,8 @@ const aurora = (palette: PaletteSpec, aTarget: TslNode, aSeed: TslNode): EffectM
 		const col = gradient4(stops[0], stops[1], stops[2], stops[3], ct.clamp(0, 1));
 
 		const twinkle = sin(t.mul(1.7).add(seed.mul(34.0))).mul(0.5).add(0.5);
-		const sz = float(0.05).add(twinkle.mul(0.03)).mul(float(1.0).add(float(0.4).mul(float(1.0).sub(ei))));
-		const alpha = float(0.15).add(twinkle.mul(0.1)).mul(pi.clamp(0.3, 1.0));
+		const sz = float(0.032).add(twinkle.mul(0.02)).mul(float(1.0).add(float(0.4).mul(float(1.0).sub(ei))));
+		const alpha = float(0.2).add(twinkle.mul(0.12)).mul(pi.clamp(0.3, 1.0));
 		return { position: pos, color: col, size: sz, alpha };
 	});
 
@@ -392,8 +397,8 @@ const phoenix = (palette: PaletteSpec, aTarget: TslNode, aSeed: TslNode): Effect
 		const col = gradient4(stops[0], stops[1], stops[2], stops[3], ct.clamp(0, 1));
 
 		const flickerSize = sin(t.mul(5.0).add(seed.mul(70.0))).mul(0.5).add(0.5);
-		const sz = float(0.05).add(flickerSize.mul(0.04)).mul(float(1.0).add(float(0.55).mul(float(1.0).sub(ei))));
-		const alpha = float(0.16).add(flickerSize.mul(0.11)).mul(pi.clamp(0.3, 1.0));
+		const sz = float(0.032).add(flickerSize.mul(0.022)).mul(float(1.0).add(float(0.5).mul(float(1.0).sub(ei))));
+		const alpha = float(0.2).add(flickerSize.mul(0.12)).mul(pi.clamp(0.3, 1.0));
 		return { position: pos, color: col, size: sz, alpha };
 	});
 

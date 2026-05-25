@@ -135,7 +135,10 @@ export class MessageScene {
 			// cast to `any` for the chain that follows.
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			const trailed = nodeObject(afterImage(sceneColor, 0.55)) as any;
-			const glow = bloom(trailed, 0.45, 0.7, 0.55);
+			// strength, radius, threshold — tighter bloom keeps the smaller
+			// particles reading as sharp dots rather than glow blobs while
+			// preserving the soft halo around the whole text.
+			const glow = bloom(trailed, 0.32, 0.55, 0.68);
 			this.postPipe.outputNode = trailed.add(glow);
 		} catch (err) {
 			console.warn('lovemsg: post FX unavailable, falling back to plain render', err);

@@ -24,6 +24,10 @@
 	};
 
 	let mode: Mode = $state('compose');
+	// Whether the current view-mode session was reached from the Preview
+	// toggle in compose (true) vs. arrived via a shared URL (false). This
+	// only affects button labels.
+	let isPreview = $state(false);
 	let text = $state(DEFAULTS.t);
 	let effect: EffectId = $state(DEFAULTS.e);
 	let palette: Palette = $state(DEFAULTS.p);
@@ -43,6 +47,7 @@
 				if (payload.a !== undefined) ambient = payload.a;
 				from = payload.f ?? '';
 				mode = 'view';
+				isPreview = false;
 			} else {
 				mode = 'compose';
 			}
@@ -59,6 +64,7 @@
 					if (p.a !== undefined) ambient = p.a;
 					from = p.f ?? '';
 					mode = 'view';
+					isPreview = false;
 					canvas?.replay();
 				} else {
 					mode = 'compose';
@@ -78,8 +84,21 @@
 		if (patch.a !== undefined) ambient = patch.a;
 	}
 
-	function switchToCompose() {
-		history.pushState({}, '', window.location.pathname + window.location.search);
+	function enterPreview() {
+		// Don't change the URL — preview is just an editor-side hide-the-chrome
+		// toggle so the author can see what recipients will see.
+		isPreview = true;
+		mode = 'view';
+		canvas?.replay();
+	}
+
+	function exitToCompose() {
+		// If the URL carries a payload (e.g., recipient arriving via share link),
+		// clear it so refreshing keeps them in compose with the in-memory state.
+		if (window.location.hash) {
+			history.pushState({}, '', window.location.pathname + window.location.search);
+		}
+		isPreview = false;
 		mode = 'compose';
 	}
 
@@ -105,12 +124,37 @@
 
 	<div class="chrome" class:hidden={!bootDone}>
 		{#if mode === 'view'}
-			<Viewer {from} onCreateNew={switchToCompose} onReplay={replay} />
+			<Viewer {from} {isPreview} onEdit={exitToCompose} onReplay={replay} />
 		{:else}
 			<div class="compose-wrap">
-				<div class="brand" aria-hidden="true">
-					<span class="brand-dot"></span>
-					<span class="brand-name">lovemsg</span>
+				<div class="top-bar">
+					<div class="brand" aria-hidden="true">
+						<span class="brand-dot"></span>
+						<span class="brand-name">lovemsg</span>
+					</div>
+					<button
+						type="button"
+						class="preview-pill"
+						onclick={enterPreview}
+						aria-label="Preview what recipients will see"
+						title="Preview what recipients will see"
+					>
+						<svg
+							width="14"
+							height="14"
+							viewBox="0 0 16 16"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path d="M1 8c2-3.5 4.5-5 7-5s5 1.5 7 5c-2 3.5-4.5 5-7 5S3 11.5 1 8Z" />
+							<circle cx="8" cy="8" r="2" />
+						</svg>
+						<span>Preview</span>
+					</button>
 				</div>
 				<div class="composer-dock">
 					<Composer
@@ -164,6 +208,12 @@
 		justify-content: space-between;
 		padding: 1.5rem 1.25rem max(1.25rem, env(safe-area-inset-bottom));
 	}
+	.top-bar {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.75rem;
+	}
 	.brand {
 		pointer-events: none;
 		display: inline-flex;
@@ -180,6 +230,31 @@
 		border-radius: 50%;
 		background: radial-gradient(circle at 30% 30%, #fff, #ffb56b 70%, #ff6e7f);
 		box-shadow: 0 0 12px rgba(255, 180, 120, 0.7);
+	}
+	.preview-pill {
+		pointer-events: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.4rem 0.75rem 0.4rem 0.65rem;
+		border-radius: 999px;
+		background: rgba(14, 16, 28, 0.45);
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		backdrop-filter: blur(14px);
+		-webkit-backdrop-filter: blur(14px);
+		color: rgba(245, 245, 255, 0.78);
+		font: 600 12px/1 system-ui, -apple-system, sans-serif;
+		letter-spacing: 0.02em;
+		cursor: pointer;
+		transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+	}
+	.preview-pill:hover {
+		background: rgba(28, 30, 50, 0.65);
+		color: #fff;
+		border-color: rgba(255, 255, 255, 0.22);
+	}
+	.preview-pill svg {
+		opacity: 0.85;
 	}
 	.composer-dock {
 		display: flex;
