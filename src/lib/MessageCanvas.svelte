@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { MessageScene, type MessageSceneState } from './scene/MessageScene';
-	import type { Ambient, EffectId, Palette, Speed } from './payload';
+	import type { Ambient, Easing, EffectId, Palette, Speed } from './payload';
 
 	interface Props {
 		text: string;
@@ -9,6 +9,7 @@
 		palette: Palette;
 		speed: Speed;
 		ambient: Ambient;
+		easing: Easing;
 		class?: string;
 	}
 
@@ -19,6 +20,7 @@
 		palette,
 		speed,
 		ambient,
+		easing,
 		class: className = ''
 	}: Props = $props();
 
@@ -35,7 +37,8 @@
 			effect: effectProp,
 			palette,
 			speed,
-			ambient
+			ambient,
+			easing
 		};
 		const s = new MessageScene(canvasEl, initial);
 		s.init().then(
@@ -78,6 +81,10 @@
 	$effect(() => {
 		if (!scene) return;
 		scene.setAmbient(ambient);
+	});
+	$effect(() => {
+		if (!scene) return;
+		scene.setEasing(easing);
 	});
 
 	export function replay() {

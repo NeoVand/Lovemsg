@@ -6,6 +6,7 @@
 	import {
 		readPayloadFromHash,
 		type Ambient,
+		type Easing,
 		type EffectId,
 		type Palette,
 		type Payload,
@@ -15,12 +16,13 @@
 
 	type Mode = 'compose' | 'view';
 
-	const DEFAULTS: Required<Pick<Payload, 't' | 'e' | 'p' | 's' | 'a'>> = {
+	const DEFAULTS: Required<Pick<Payload, 't' | 'e' | 'p' | 's' | 'a' | 'k'>> = {
 		t: 'I made this for you',
-		e: 'nebula',
+		e: 'rain',
 		p: 'aurora',
 		s: 1,
-		a: 1
+		a: 1,
+		k: 0
 	};
 
 	let mode: Mode = $state('compose');
@@ -33,6 +35,7 @@
 	let palette: Palette = $state(DEFAULTS.p);
 	let speed: Speed = $state(DEFAULTS.s);
 	let ambient: Ambient = $state(DEFAULTS.a);
+	let easing: Easing = $state(DEFAULTS.k);
 	let from = $state('');
 	let canvas: MessageCanvas | undefined = $state();
 	let bootDone = $state(false);
@@ -45,6 +48,7 @@
 				palette = payload.p;
 				if (payload.s !== undefined) speed = payload.s;
 				if (payload.a !== undefined) ambient = payload.a;
+				if (payload.k !== undefined) easing = payload.k;
 				from = payload.f ?? '';
 				mode = 'view';
 				isPreview = false;
@@ -62,6 +66,7 @@
 					palette = p.p;
 					if (p.s !== undefined) speed = p.s;
 					if (p.a !== undefined) ambient = p.a;
+					if (p.k !== undefined) easing = p.k;
 					from = p.f ?? '';
 					mode = 'view';
 					isPreview = false;
@@ -75,13 +80,14 @@
 		return () => window.removeEventListener('hashchange', onHash);
 	});
 
-	function handleChange(patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f' | 's' | 'a'>>) {
+	function handleChange(patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f' | 's' | 'a' | 'k'>>) {
 		if (patch.t !== undefined) text = patch.t;
 		if (patch.e !== undefined) effect = patch.e;
 		if (patch.p !== undefined) palette = patch.p;
 		if (patch.f !== undefined) from = patch.f;
 		if (patch.s !== undefined) speed = patch.s;
 		if (patch.a !== undefined) ambient = patch.a;
+		if (patch.k !== undefined) easing = patch.k;
 	}
 
 	function enterPreview() {
@@ -120,7 +126,7 @@
 </svelte:head>
 
 <div class="app" style:--bg={bg}>
-	<MessageCanvas bind:this={canvas} {text} {effect} {palette} {speed} {ambient} />
+	<MessageCanvas bind:this={canvas} {text} {effect} {palette} {speed} {ambient} {easing} />
 
 	<div class="chrome" class:hidden={!bootDone}>
 		{#if mode === 'view'}
@@ -164,6 +170,7 @@
 						{from}
 						{speed}
 						{ambient}
+						{easing}
 						onChange={handleChange}
 						onReplay={replay}
 					/>

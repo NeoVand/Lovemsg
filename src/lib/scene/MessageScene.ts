@@ -30,7 +30,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { afterImage } from 'three/addons/tsl/display/AfterImageNode.js';
 import { buildEffect, type EffectMaterial } from './effects';
 import { buildAmbient, type AmbientLayer } from './ambient';
-import type { Ambient, EffectId, Palette, Speed } from '../payload';
+import type { Ambient, Easing, EffectId, Palette, Speed } from '../payload';
 import { PALETTES } from '../palettes';
 import { SPEED_DURATIONS, SPEED_LATENCY } from '../payload';
 import { resampleToCount, sampleText } from '../text-sampler';
@@ -43,6 +43,7 @@ export interface MessageSceneState {
 	palette: Palette;
 	speed: Speed;
 	ambient: Ambient;
+	easing: Easing;
 }
 
 export class MessageScene {
@@ -67,6 +68,12 @@ export class MessageScene {
 	private clockStart = 0;
 	private disposed = false;
 	private cameraOrigin = { x: 0, y: 0, z: 10 };
+	// Mouse / touch tracking — normalized to [-1, 1] in screen space.
+	// `targetMouse` is the latest input; `currentMouse` is the eased value
+	// that the camera actually follows. Lerp toward target each frame.
+	private targetMouse = { x: 0, y: 0 };
+	private currentMouse = { x: 0, y: 0 };
+	private pointerCleanup: (() => void) | null = null;
 
 	constructor(canvas: HTMLCanvasElement, initial: MessageSceneState) {
 		this.canvas = canvas;
@@ -148,9 +155,54 @@ export class MessageScene {
 		this.resizeObserver = new ResizeObserver(() => this.handleResize());
 		this.resizeObserver.observe(this.canvas);
 
+		this.installPointerTracking();
+
 		this.clockStart = performance.now();
 		this.entryStart = this.clockStart;
 		this.tick();
+	}
+
+	/**
+	 * Hook up mouse + touch listeners on the canvas. Both produce a normalized
+	 * (-1, 1) screen-space target; the per-frame tick eases the camera
+	 * toward this position so the orbit feels viscous rather than twitchy.
+	 *
+	 * The listeners are passive (no preventDefault on touch) so the page
+	 * still scrolls naturally on mobile — orbit is a side effect of the
+	 * touch, not a hijack.
+	 */
+	private installPointerTracking() {
+		const update = (clientX: number, clientY: number) => {
+			const rect = this.canvas.getBoundingClientRect();
+			const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+			const ny = -(((clientY - rect.top) / rect.height) * 2 - 1);
+			this.targetMouse.x = Math.max(-1, Math.min(1, nx));
+			this.targetMouse.y = Math.max(-1, Math.min(1, ny));
+		};
+		const onMouseMove = (e: MouseEvent) => update(e.clientX, e.clientY);
+		const onMouseLeave = () => {
+			this.targetMouse.x = 0;
+			this.targetMouse.y = 0;
+		};
+		const onTouchMove = (e: TouchEvent) => {
+			if (e.touches.length > 0) update(e.touches[0].clientX, e.touches[0].clientY);
+		};
+		const onTouchEnd = () => {
+			this.targetMouse.x = 0;
+			this.targetMouse.y = 0;
+		};
+
+		this.canvas.addEventListener('mousemove', onMouseMove);
+		this.canvas.addEventListener('mouseleave', onMouseLeave);
+		this.canvas.addEventListener('touchmove', onTouchMove, { passive: true });
+		this.canvas.addEventListener('touchend', onTouchEnd);
+
+		this.pointerCleanup = () => {
+			this.canvas.removeEventListener('mousemove', onMouseMove);
+			this.canvas.removeEventListener('mouseleave', onMouseLeave);
+			this.canvas.removeEventListener('touchmove', onTouchMove);
+			this.canvas.removeEventListener('touchend', onTouchEnd);
+		};
 	}
 
 	private installAmbient() {
@@ -170,7 +222,8 @@ export class MessageScene {
 			this.state.effect,
 			this.state.palette,
 			this.targetNode,
-			this.seedNode
+			this.seedNode,
+			this.state.easing
 		);
 		// Push the speed-derived latency into the new material right away.
 		this.effectMat.uniforms.latency.value = SPEED_LATENCY[this.state.speed];
@@ -234,6 +287,15 @@ export class MessageScene {
 		this.installAmbient();
 	}
 
+	setEasing(easing: Easing) {
+		if (easing === this.state.easing) return;
+		this.state.easing = easing;
+		// Changing the easing curve requires rebuilding the shader graph —
+		// the curve is baked in at build time. Cheap to do.
+		this.applyEffect();
+		this.restartEntry();
+	}
+
 	restartEntry() {
 		this.entryStart = performance.now();
 		if (this.effectMat) this.effectMat.uniforms.progress.value = 0;
@@ -257,17 +319,34 @@ export class MessageScene {
 		const tEntry = Math.min((now - this.entryStart) / 1000 / duration, 1);
 		if (this.effectMat) this.effectMat.uniforms.progress.value = tEntry;
 
-		// Slow camera drift — a small lissajous orbit around the framing
-		// distance. Gives a sense of being in a 3D space without distracting
-		// from the message. Period ~22s.
-		const driftA = elapsedTotal * 0.28;
-		const driftB = elapsedTotal * 0.19;
-		const dx = Math.sin(driftA) * 0.35;
-		const dy = Math.sin(driftB + 1.1) * 0.18;
+		// Ease the camera toward the latest pointer position. Low alpha
+		// (~0.06) gives a viscous, calming feel — fast moves don't whip
+		// the camera, and after release the orbit drifts gently back to
+		// neutral over ~1 s.
+		const SMOOTH = 0.06;
+		this.currentMouse.x += (this.targetMouse.x - this.currentMouse.x) * SMOOTH;
+		this.currentMouse.y += (this.targetMouse.y - this.currentMouse.y) * SMOOTH;
+
+		// Combined motion: a tiny constant Lissajous *drift* (so the scene
+		// is alive even without pointer input) plus a pointer-driven *orbit*
+		// of the camera around the text origin. Yaw/pitch in radians;
+		// max ~10°. Camera always looks at (0,0,0).
+		const driftA = elapsedTotal * 0.15;
+		const driftB = elapsedTotal * 0.11;
+		const driftYaw = Math.sin(driftA) * 0.04;
+		const driftPitch = Math.sin(driftB + 1.1) * 0.025;
+
+		const MAX_YAW = 0.22; // ~12°
+		const MAX_PITCH = 0.16; // ~9°
+		const yaw = driftYaw + this.currentMouse.x * MAX_YAW;
+		const pitch = driftPitch + this.currentMouse.y * MAX_PITCH;
+
+		const r = this.cameraOrigin.z;
+		const cosP = Math.cos(pitch);
 		this.camera.position.set(
-			this.cameraOrigin.x + dx,
-			this.cameraOrigin.y + dy,
-			this.cameraOrigin.z
+			Math.sin(yaw) * cosP * r,
+			Math.sin(pitch) * r,
+			Math.cos(yaw) * cosP * r
 		);
 		this.camera.lookAt(0, 0, 0);
 
@@ -282,6 +361,8 @@ export class MessageScene {
 		if (this.rafId !== null) cancelAnimationFrame(this.rafId);
 		this.resizeObserver?.disconnect();
 		this.resizeObserver = null;
+		this.pointerCleanup?.();
+		this.pointerCleanup = null;
 		if (this.sprite) this.scene.remove(this.sprite);
 		this.effectMat?.material.dispose();
 		if (this.ambient?.sprite) this.scene.remove(this.ambient.sprite);

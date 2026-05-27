@@ -2,8 +2,10 @@
 	import {
 		AMBIENT_LABELS,
 		buildShareUrl,
+		EASING_LABELS,
 		SPEED_LABELS,
 		type Ambient,
+		type Easing,
 		type EffectId,
 		type Palette,
 		type Payload,
@@ -19,20 +21,47 @@
 		from: string;
 		speed: Speed;
 		ambient: Ambient;
-		onChange: (patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f' | 's' | 'a'>>) => void;
+		easing: Easing;
+		onChange: (patch: Partial<Pick<Payload, 't' | 'e' | 'p' | 'f' | 's' | 'a' | 'k'>>) => void;
 		onReplay: () => void;
 	}
 
-	let { text, effect, palette, from, speed, ambient, onChange, onReplay }: Props = $props();
+	let {
+		text,
+		effect,
+		palette,
+		from,
+		speed,
+		ambient,
+		easing,
+		onChange,
+		onReplay
+	}: Props = $props();
 
 	let shareStatus: 'idle' | 'copied' | 'error' = $state('idle');
 	let busy = $state(false);
-	let advancedOpen = $state(false);
+	// Open by default so the easing/pace/ambience knobs are visible without
+	// the user having to discover them.
+	let advancedOpen = $state(true);
 
 	const TEXT_LIMIT = 280;
 
 	const SPEED_VALUES: Speed[] = [0, 1, 2];
 	const AMBIENT_VALUES: Ambient[] = [0, 1, 2];
+	const EASING_VALUES: Easing[] = [0, 1, 2, 3];
+
+	function easingTitle(id: Easing): string {
+		switch (id) {
+			case 0:
+				return 'Linear — constant speed, mechanical feel';
+			case 1:
+				return 'Smooth — gentle ease in and out';
+			case 2:
+				return 'Soft — deeper ease, slow start and soft landing';
+			case 3:
+				return 'Settle — fast start, cushioned landing';
+		}
+	}
 
 	async function share() {
 		busy = true;
@@ -43,6 +72,7 @@
 				p: palette,
 				s: speed,
 				a: ambient,
+				k: easing,
 				...(from ? { f: from } : {})
 			});
 			history.replaceState({}, '', url);
@@ -124,11 +154,32 @@
 			onclick={() => (advancedOpen = !advancedOpen)}
 			aria-expanded={advancedOpen}
 		>
-			<span class="caret" class:open={advancedOpen}>›</span> Pace & ambience
+			<span class="caret" class:open={advancedOpen}>›</span> Motion
 		</button>
 	</div>
 
 	{#if advancedOpen}
+		<div class="row adv-row">
+			<span class="adv-label">Easing</span>
+			<div class="seg" role="radiogroup" aria-label="Easing curve">
+				{#each EASING_VALUES as id (id)}
+					<button
+						type="button"
+						class="seg-item"
+						class:active={easing === id}
+						onclick={() => {
+							onChange({ k: id });
+							onReplay();
+						}}
+						role="radio"
+						aria-checked={easing === id}
+						title={easingTitle(id)}
+					>
+						{EASING_LABELS[id]}
+					</button>
+				{/each}
+			</div>
+		</div>
 		<div class="row adv-row">
 			<span class="adv-label">Pace</span>
 			<div class="seg" role="radiogroup" aria-label="Entry pace">

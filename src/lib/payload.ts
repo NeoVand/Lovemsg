@@ -14,17 +14,20 @@ export type Palette =
 	| 'gold'
 	| 'mono';
 
-export type EffectId =
-	| 'nebula'
-	| 'galaxy'
-	| 'fireworks'
-	| 'aurora'
-	| 'phoenix';
+export type EffectId = 'rain' | 'swirl' | 'bloom' | 'stream' | 'magnet';
 
 /** Entry speed: 0 = patient (~6s), 1 = balanced (~4s), 2 = snappy (~2.5s). */
 export type Speed = 0 | 1 | 2;
 /** Ambient density: 0 = void, 1 = subtle, 2 = atmospheric. */
 export type Ambient = 0 | 1 | 2;
+/** Easing curve for the entry animation.
+ *   0 = Soft     (smootherstep, deep ease at endpoints — default, no overshoot)
+ *   1 = Settle   (ease-out cubic, fast start + cushioned landing — no overshoot)
+ *   2 = Bounce   (back ease-out, ~10% overshoot then settles)
+ *   3 = Spring   (damped harmonic oscillator, ~30% overshoot with multiple
+ *                 oscillations before settling — very bouncy)
+ */
+export type Easing = 0 | 1 | 2 | 3;
 
 export interface Payload {
 	/** Message text. Newlines allowed. */
@@ -39,6 +42,8 @@ export interface Payload {
 	s?: Speed;
 	/** Ambient environment level. Defaults to 1 (subtle). */
 	a?: Ambient;
+	/** Easing curve. Defaults to 2 (Soft). */
+	k?: Easing;
 }
 
 export const SPEED_LABELS: Record<Speed, string> = {
@@ -63,6 +68,13 @@ export const AMBIENT_LABELS: Record<Ambient, string> = {
 	0: 'None',
 	1: 'Subtle',
 	2: 'Atmospheric'
+};
+
+export const EASING_LABELS: Record<Easing, string> = {
+	0: 'Soft',
+	1: 'Settle',
+	2: 'Bounce',
+	3: 'Spring'
 };
 
 const HASH_PREFIX = '#m=';
@@ -109,6 +121,7 @@ export async function decodePayload(encoded: string): Promise<Payload> {
 	// Coerce/default optional knobs so older links keep working.
 	if (obj.s !== 0 && obj.s !== 1 && obj.s !== 2) obj.s = 1;
 	if (obj.a !== 0 && obj.a !== 1 && obj.a !== 2) obj.a = 1;
+	if (obj.k !== 0 && obj.k !== 1 && obj.k !== 2 && obj.k !== 3) obj.k = 0;
 	return obj;
 }
 
